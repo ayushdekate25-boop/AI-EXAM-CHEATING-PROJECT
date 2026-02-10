@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Exam Cheating Detection</title>
+
+    <style>
+        :root{
+            --bg:#0f1724;
+            --card:#0b1220;
+            --muted:#9aa7bf;
+            --accent:#6ee7b7;
+            --danger:#ff7a7a;
+            --glass: rgba(255,255,255,0.03);
+        }
+
+        *{box-sizing:border-box;font-family:Inter,Segoe UI,system-ui,Arial,sans-serif}
+
+        html,body{height:100%;margin:0;background:linear-gradient(180deg,#071021 0%,#0f1724 100%);color:#e6eef8}
+
+        .container{
+            width:min(1100px,95%);
+            margin:32px auto;
+            background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+            border-radius:14px; padding:22px; display:block; box-shadow:0 10px 40px rgba(2,6,23,0.7); border:1px solid rgba(255,255,255,0.03)
+        }
+
+        header{display:flex;align-items:center;gap:14px}
+        header h1{font-size:20px;margin:0;color:#fff;letter-spacing:0.2px}
+        header .sub{color:var(--muted);font-size:13px}
+
+        .exam-layout{display:grid;grid-template-columns:2fr 1fr;gap:22px;margin-top:18px;align-items:start}
+
+        .left{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center}
+
+        .camera-frame{position:relative;width:640px;height:480px;max-width:100%;border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#000}
+        video{width:100%;height:100%;object-fit:cover;border-radius:6px;box-shadow:0 8px 30px rgba(2,6,23,0.6);border:1px solid rgba(255,255,255,0.04)}
+
+        .overlay-rect{position:absolute;width:58%;height:62%;max-width:420px;max-height:340px;border-radius:10px;border:2px dashed rgba(110,231,183,0.95);box-shadow:0 6px 20px rgba(110,231,183,0.06);pointer-events:none;display:flex;align-items:flex-end;justify-content:center}
+        .overlay-rect .hint{font-size:12px;color:rgba(255,255,255,0.85);background:rgba(0,0,0,0.35);padding:6px 10px;border-radius:8px;margin-bottom:10px}
+
+        .status-box{margin-top:14px;padding:12px;border-radius:10px;text-align:center;font-size:15px;font-weight:700}
+        .status-normal{background:linear-gradient(90deg, rgba(110,231,183,0.08), rgba(110,231,183,0.04));color:var(--accent);border:1px solid rgba(110,231,183,0.12)}
+        .status-warning{background:linear-gradient(90deg, rgba(255,122,122,0.06), rgba(255,122,122,0.03));color:var(--danger);border:1px solid rgba(255,122,122,0.12)}
+
+        .right{background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent);border-radius:12px;padding:16px;border:1px solid rgba(255,255,255,0.03)}
+
+        .timer{font-size:18px;font-weight:700;text-align:center;color:#dffcf0;margin-bottom:12px}
+        .info{color:var(--muted);font-size:14px;margin-bottom:12px}
+        .info ul{margin:8px 0;padding-left:18px}
+
+        .log{font-size:13px;height:220px;overflow-y:auto;background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.00));border-radius:8px;padding:12px;border:1px solid rgba(255,255,255,0.02);color:var(--muted)}
+        .log p{margin:8px 0;color:#cfe8ff}
+
+        footer{text-align:center;margin-top:16px;font-size:13px;color:var(--muted)}
+
+        /* responsive */
+        @media (max-width:880px){
+            .exam-layout{grid-template-columns:1fr;}
+            .container{padding:16px}
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+    <h1>AI-Based Exam Cheating Detection</h1>
+
+    <div class="exam-layout">
+
+        <!-- LEFT: CAMERA -->
+        <div class="left">
+            <video id="video" autoplay muted></video>
+            <canvas id="canvas" hidden></canvas>
+
+            <div id="statusBox" class="status-box normal">
+                Initializing Camera...
+            </div>
+        </div>
+
+        <!-- RIGHT: INFO -->
+        <div class="right">
+            <div class="timer" id="timer">⏳ 30:00</div>
+
+            <div class="info">
+                <strong>Monitoring Rules:</strong>
+                <ul>
+                    <li>Face must be visible</li>
+                    <li>Only one face allowed</li>
+                    <li>No suspicious movement</li>
+                </ul>
+            </div>
+
+            <div class="info">
+                <strong>Activity Log:</strong>
+            </div>
+
+            <div class="log" id="logBox">
+                <p>System started...</p>
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        AI Proctoring System • Computer Vision Project
+    </footer>
+</div>
+
+<script>
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const statusBox = document.getElementById("statusBox");
+    const logBox = document.getElementById("logBox");
+    const overlay = document.createElement('div');
+    overlay.className = 'overlay-rect';
+    overlay.innerHTML = '<div class="hint">Place your face inside this box</div>';
+
+    // CAMERA ACCESS
+    navigator.mediaDevices.getUserMedia({ video: true })
+        .then(stream => {
+            video.srcObject = stream;
+            // attach overlay centered over video
+            const frame = video.parentElement;
+            if (frame && !frame.querySelector('.overlay-rect')) frame.appendChild(overlay);
+            updateStatus("Normal", "Camera access granted");
+        })
+        .catch(() => {
+            updateStatus("Warning", "Camera access denied");
+        });
+
+    // SEND FRAME TO BACKEND
+    setInterval(() => {
+        if (video.videoWidth === 0) return;
+
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(video, 0, 0);
+
+        canvas.toBlob(blob => {
+            const formData = new FormData();
+            formData.append("frame", blob);
+
+            fetch("http://127.0.0.1:5000/analyze", {
+                method: "POST",
+                body: formData
+            })
+            .then(async res => {
+                const data = await res.json().catch(() => null);
+                if (!res.ok) {
+                    const msg = data && data.error ? data.error : 'Backend error';
+                    updateStatus("Warning", msg);
+                    return;
+                }
+
+                // Show face count and status
+                if (data && typeof data.faces !== 'undefined') {
+                    const message = `${data.status} (${data.faces} face${data.faces !== 1 ? 's' : ''})`;
+                    updateStatus(data.status === 'Normal' ? 'Normal' : 'Warning', message);
+                } else {
+                    updateStatus("Warning", "Invalid response from backend");
+                }
+            })
+            .catch(() => {
+                updateStatus("Warning", "Backend not responding");
+            });
+        }, "image/jpeg");
+
+    }, 3000);
+
+    function updateStatus(type, message) {
+        statusBox.textContent = message;
+        statusBox.className = "status-box " + (type === "Normal" ? "status-normal" : "status-warning");
+
+        const log = document.createElement("p");
+        log.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+        logBox.appendChild(log);
+        logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    // SIMPLE TIMER (30 MIN)
+    let time = 30 * 60;
+    setInterval(() => {
+        if (time <= 0) return;
+        time--;
+        const min = String(Math.floor(time / 60)).padStart(2, "0");
+        const sec = String(time % 60).padStart(2, "0");
+        document.getElementById("timer").textContent = `⏳ ${min}:${sec}`;
+    }, 1000);
+</script>
+
+</body>
+</html>
